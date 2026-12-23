@@ -21,13 +21,24 @@ main{flex:1;display:flex;flex-direction:column;padding:6px 10px 0}
 .fader{flex:1;position:relative;border-radius:14px;background:var(--bg2);border:1px solid var(--line);overflow:hidden;touch-action:none;min-height:220px;container-type:size}
 /* The gradient spans the whole fader height (100cqh) and the fill reveals it from the bottom, so the colour deepens as the fader rises. */
 .fill{position:absolute;inset-inline:0;bottom:0;height:60%;background:var(--c);background:linear-gradient(to top,color-mix(in srgb,var(--c) 35%,var(--bg2)),var(--c)) bottom/100% 100cqh no-repeat;opacity:.92;transition:height .05s linear}
-.ch:not(.silent) .fill{filter:brightness(calc(1 + .3 * var(--amt) * var(--env)))}
-.ch:not(.silent) .fader::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 2px var(--c),inset 0 0 22px var(--c);opacity:calc(.7 * var(--amt) * var(--env))}
-/* Silent column: its instrument, large and faded, with an up arrow. Gone above 0. */
-.rest{display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding-inline:2px;color:var(--c);opacity:.5;pointer-events:none;text-align:center}
+.ch:not(.silent,.muted) .fill{filter:brightness(calc(1 + .3 * var(--amt) * var(--env)))}
+.ch:not(.silent,.muted) .fader::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 2px var(--c),inset 0 0 22px var(--c);opacity:calc(.7 * var(--amt) * var(--env))}
+/* Silent column: tinted with its colour, its instrument large with an up arrow. Gone above 0. */
+.ch.silent .fader{background:color-mix(in srgb,var(--c) 14%,var(--bg2));border-color:color-mix(in srgb,var(--c) 55%,var(--line))}
+.rest{display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding-inline:2px;color:var(--c);opacity:.9;pointer-events:none;text-align:center}
 .ch.silent .rest{display:flex}
 .rest span{font-size:clamp(.8rem,4vw,1.35rem);font-weight:800;line-height:1.1;overflow-wrap:anywhere}
 .rest svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+/* Muted column: the fill keeps its height and loses its colour. */
+.ch.muted .fill{filter:grayscale(1);opacity:.35}
+.ch.muted .rest{opacity:.4}
+.mute{margin-top:6px;height:44px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:12px;border:1px solid var(--line);background:var(--bg2);color:var(--ink-dim);cursor:pointer}
+.mute svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.mute .off,.mute[aria-pressed="true"] .on{display:none}
+.mute[aria-pressed="true"] .off{display:inline}
+.mute[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.mute:focus-visible,.reset:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.reset{height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:var(--bg2);color:var(--ink);font:inherit;font-weight:500;cursor:pointer}
 .fader:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .val{position:absolute;top:8px;inset-inline:0;text-align:center;font-weight:500;font-size:.85rem;color:var(--ink);text-shadow:0 1px 2px rgba(0,0,0,.6)}
 .name{margin-top:8px;text-align:center;font-weight:800;font-size:.95rem;line-height:1.15;min-height:2.3em;background:none;border:0;padding:0;color:inherit;font-family:inherit;cursor:pointer}
@@ -50,7 +61,7 @@ footer{position:sticky;bottom:0;padding:10px 12px calc(env(safe-area-inset-botto
 .tool{height:62px;min-width:62px;padding:0 14px;border-radius:31px;border:1px solid var(--line);background:var(--bg2);color:var(--ink);font:500 .9rem system-ui,-apple-system,"Arial Hebrew","Noto Sans Hebrew",sans-serif;cursor:pointer}
 .tool:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .master{display:flex;align-items:center;gap:10px;padding:8px 14px 0;font-size:.85rem;color:var(--ink-dim)}
-.master input{flex:1;accent-color:var(--ink)}
+.master input{flex:1;min-width:0;accent-color:var(--ink)}
 dialog{border:0;border-radius:18px;background:var(--bg2);color:var(--ink);padding:18px;max-width:92vw;width:420px;font-family:inherit}
 dialog::backdrop{background:rgba(0,0,0,.55)}
 dialog h2{margin:0 0 6px;font-size:1.1rem;font-weight:800}
@@ -61,9 +72,10 @@ dialog p{margin:0 0 12px;color:var(--ink-dim);font-size:.9rem;line-height:1.5}
 .status{font-size:.8rem;color:var(--ink-dim);text-align:center;padding:4px 0 0;min-height:1.2em}
 /* Rows shared by all six columns, so faders, names, instruments and song menus line up whatever each title needs. */
 @supports (grid-template-rows: subgrid){
-  .board{grid-template-rows:1fr auto auto auto auto;row-gap:0}
-  .ch{display:grid;grid-row:span 5;grid-template-rows:subgrid}
-  .fader{grid-row:1} .name{grid-row:2} .inst{grid-row:3} .pick{grid-row:4} .load{grid-row:5}
+  .board{grid-template-rows:1fr auto auto auto auto auto;row-gap:0}
+  .ch{display:grid;grid-row:span 6;grid-template-rows:subgrid}
+  .fader{grid-row:1} .mute{grid-row:2} .name{grid-row:3} .inst{grid-row:4} .pick{grid-row:5} .load{grid-row:6}
 }
-@media (prefers-reduced-motion: reduce){ .fill{transition:none} .ch:not(.silent) .fill{filter:none} .ch:not(.silent) .fader::after{display:none} }
+@media (prefers-reduced-motion: reduce){ .fill{transition:none} .ch:not(.silent,.muted) .fill{filter:none} .ch:not(.silent,.muted) .fader::after{display:none} }
+@media (max-height:640px){ .fader{min-height:150px} }
 @media (min-width:700px){ .board{gap:14px} .fader{min-height:340px} main{padding:10px 24px 0} }

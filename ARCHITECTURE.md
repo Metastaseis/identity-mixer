@@ -83,7 +83,7 @@ Each clip:
 | `credit` | string | Performer / origin / licence note                         |
 | `bars`   | number | Optional. Loop length override for this clip              |
 
-The player plays `file` as the channel's one source, behind its fader (`source → channelGain → master → destination`). Faders start at zero; the column shows the asset's instrument name under the asset name.
+The player plays `file` as the channel's one source, behind its fader (`source → channelGain → master → destination`). Faders start at zero. Each column has a mute button that takes its gain to zero and leaves the fader, and so the profile, as it is; one reset button returns every fader to zero and clears the mutes. The column shows the asset's instrument name under the asset name.
 
 Example with one asset:
 

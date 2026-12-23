@@ -37,14 +37,15 @@ const barLength = () => MANIFEST.beats_per_bar * 60 / MANIFEST.tempo;
 const loopLength = clip => (clip.bars ?? MANIFEST.bars) * barLength();
 
 // ---------- state ----------
-// Saved fader levels always survive. Saved clip choices survive only while the
+// Saved fader levels and mutes always survive. Saved clip choices survive only while the
 // manifest version is unchanged: a bump means clip order or defaults moved.
 function loadState() {
-  state = ASSETS.map(() => ({ level: LEVEL_DEFAULT, clip: 0 }));
+  state = ASSETS.map(() => ({ level: LEVEL_DEFAULT, clip: 0, muted: false }));
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null"); } catch (e) {}
   if (saved) {
     if (saved.levels) saved.levels.forEach((v, i) => { if (state[i]) state[i].level = v; });
+    if (saved.muted) saved.muted.forEach((v, i) => { if (state[i]) state[i].muted = !!v; });
     if (saved.version === MANIFEST_VERSION && saved.clips) {
       saved.clips.forEach((v, i) => { if (state[i] && ASSETS[i].clips[v]) state[i].clip = v; });
     } else {
@@ -56,6 +57,7 @@ function persist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       version: MANIFEST_VERSION, levels: state.map(s => s.level), clips: state.map(s => s.clip),
+      muted: state.map(s => s.muted),
     }));
   } catch (e) {}
 }
@@ -69,6 +71,7 @@ const buffers = new Map();          // file -> AudioBuffer
 const inflight = new Map();         // file -> Promise<AudioBuffer>
 const ready = [];                   // per channel: Promise that its selected clip was fetched and decoded
 const toGain = level => level * level;   // perceptual: level 0..1 -> gain
+const gainOf = i => state[i].muted ? 0 : toGain(state[i].level);   // a muted channel keeps its level and sounds nothing
 
 async function ensureAudio() {           // only ever reached from the play tap
   if (!ctx) {
@@ -121,7 +124,7 @@ async function makeChannel(i) {          // one source, straight into the channe
   let buf;
   try { buf = await playableBuffer(clip.file); }
   catch (e) { if (clipOf(i) === clip) setLoading(i, true, true); throw e; }
-  const g = ctx.createGain(); g.gain.value = toGain(state[i].level); g.connect(masterGain);   // the fader
+  const g = ctx.createGain(); g.gain.value = gainOf(i); g.connect(masterGain);   // the fader
   const src = ctx.createBufferSource();
   src.buffer = buf;
   src.loop = true; src.loopStart = 0; src.loopEnd = L;   // the bar grid, not buf.duration
@@ -163,18 +166,21 @@ async function swapClip(i) {   // replace one channel in place, aligned to the s
   chans[i] = c;
   if (DEBUG) debugChannel(i, t);
 }
-function setLevel(i, v) {
-  state[i].level = v;
-  if (chans[i]) chans[i].g.gain.setTargetAtTime(toGain(v), ctx.currentTime, RAMP);
+function applyGain(i) {
+  if (chans[i]) chans[i].g.gain.setTargetAtTime(gainOf(i), ctx.currentTime, RAMP);
   updateHint();
 }
-// While playing with every fader at zero nothing sounds: say how to hear something.
+function setLevel(i, v) { state[i].level = v; applyGain(i); }
+function setMuted(i, on) { state[i].muted = on; applyGain(i); }
+// While playing with nothing audible, say how to hear something: raise a fader, or
+// unmute when faders are up and every one of them is muted.
 const HINT = "הרימו פיידר כדי לשמוע";
+const HINT_MUTED = "בטלו השתקה כדי לשמוע";
+const atZero = s => Math.round(s.level * 100) === 0;   // the fader shows 0
 function updateHint() {
   if (DEBUG) return;                                  // the sync self-test owns the status line
-  const silent = playing && state.every(s => Math.round(s.level * 100) === 0);   // every fader shows 0
-  if (silent) status.textContent = HINT;
-  else if (status.textContent === HINT) status.textContent = "";
+  if (playing && state.every(s => atZero(s) || s.muted)) status.textContent = state.every(atZero) ? HINT : HINT_MUTED;
+  else if (status.textContent === HINT || status.textContent === HINT_MUTED) status.textContent = "";
 }
 
 // ---------- beat pulse ----------
@@ -261,19 +267,18 @@ function buildBoard() {
   board.innerHTML = "";
   ASSETS.forEach((a, i) => {
     const ch = document.createElement("div"); ch.className = "ch"; ch.style.setProperty("--c", a.color);
-    const pct = Math.round(state[i].level * 100);
-    ch.classList.toggle("silent", pct === 0);
-    ch.innerHTML = `<div class="fader" role="slider" tabindex="0" aria-label="${a.name} · ${a.instrument.name}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
-        <div class="fill" style="height:${state[i].level * 100}%"></div><div class="val">${pct}</div>
+    ch.innerHTML = `<div class="fader" role="slider" tabindex="0" aria-label="${a.name} · ${a.instrument.name}" aria-valuemin="0" aria-valuemax="100">
+        <div class="fill"></div><div class="val"></div>
         <div class="rest" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 19V5M5 12l7-7 7 7"/></svg><span>${a.instrument.name}</span></div></div>
+      <button class="mute" data-i="${i}" aria-label="השתקה · ${a.name}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
       <button class="name" data-i="${i}">${a.name}</button>
       <div class="inst">${a.instrument.name}</div>
       <div class="pick"><span class="clip"></span><select class="song" name="song-${a.id}" data-i="${i}" aria-label="שיר · ${a.name}"></select></div>
       <div class="load" aria-live="polite"></div>`;
     board.appendChild(ch);
     renderSongs(i);
-    const fader = ch.querySelector(".fader"), fill = ch.querySelector(".fill"), val = ch.querySelector(".val");
-    const render = () => { const p = Math.round(state[i].level * 100); fill.style.height = (state[i].level * 100) + "%"; val.textContent = p; fader.setAttribute("aria-valuenow", p); ch.classList.toggle("silent", p === 0); };
+    const fader = ch.querySelector(".fader"), render = () => renderChannel(i);
+    render();
     const fromPointer = e => { const r = fader.getBoundingClientRect(); const v = 1 - (e.clientY - r.top) / r.height; setLevel(i, Math.max(0, Math.min(1, v))); render(); };
     let dragging = false;
     fader.addEventListener("pointerdown", e => { dragging = true; fader.setPointerCapture(e.pointerId); fromPointer(e); });
@@ -287,6 +292,16 @@ function buildBoard() {
       if (e.key === "ArrowDown") { setLevel(i, to(state[i].level - step)); render(); persist(); e.preventDefault(); }
     });
   });
+}
+// A column's fader and mute button, drawn from its state.
+function renderChannel(i) {
+  const ch = board.children[i], s = state[i], pct = Math.round(s.level * 100);
+  ch.querySelector(".fill").style.height = (s.level * 100) + "%";
+  ch.querySelector(".val").textContent = pct;
+  ch.querySelector(".fader").setAttribute("aria-valuenow", pct);
+  ch.querySelector(".mute").setAttribute("aria-pressed", String(s.muted));
+  ch.classList.toggle("silent", pct === 0);
+  ch.classList.toggle("muted", s.muted);
 }
 // The song dropdown under a column: one option per clip of the asset. The visible label
 // wraps the selected title; the native select sits invisibly on top of it and opens the
@@ -307,6 +322,18 @@ function setLoading(i, on, failed) {
   ch.classList.toggle("loading", !!on);
   const el = ch.querySelector(".load"); if (el) el.textContent = failed ? "הטעינה נכשלה" : "טוען…";
 }
+
+// mute: silences one channel, its fader stays where it is
+board.addEventListener("click", e => {
+  const b = e.target.closest(".mute"); if (!b) return;
+  const i = +b.dataset.i;
+  setMuted(i, !state[i].muted); renderChannel(i); persist();
+});
+// reset: every fader to its starting level, every mute off; songs, volume and playback stay
+document.getElementById("reset").onclick = () => {
+  state.forEach((s, i) => { s.muted = false; setLevel(i, LEVEL_DEFAULT); renderChannel(i); });
+  persist();
+};
 
 // asset description
 const picker = document.getElementById("picker");
