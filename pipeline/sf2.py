@@ -5,7 +5,7 @@ Pure numpy/scipy, no synthesiser to install. It reads the presets, instruments a
 an .sf2 file and plays one note at a time: the right sample zones for the key and velocity, pitched by
 resampling (with the loop), shaped by the zone's volume envelope, attenuation and low-pass filter.
 Stereo pairs are summed to mono. Modulators, LFOs and effects are ignored. The modulation envelope's opening of the filter (the bright
-attack of a pluck or a drum hit) is applied with filter_env=True, and ignored otherwise.
+attack of a pluck or a drum hit) is applied with filter_env=True (or in part, with a number between 0 and 1), and ignored otherwise.
 
     sf = SoundFont(path)
     y = sf.voice(bank, program, key, velocity, n_on)                 # n_on samples held, then the release
@@ -233,7 +233,7 @@ class SoundFont:
                 at, ho, de = (secs(g[k]) for k in (G_ENV_ATTACK, G_ENV_HOLD, G_ENV_DECAY))
                 env = np.where(t < at, t / at, 1 - np.clip((t - at - ho) / max(de, 1e-3), 0, 1))
                 env = np.where(t < at, env, np.maximum(env, 1 - np.clip(g[G_ENV_SUSTAIN] / 1000.0, 0, 1)))
-                y = swept_lowpass(y, g[G_FILTER] + g[G_ENV_FILTER] * env)
+                y = swept_lowpass(y, g[G_FILTER] + float(filter_env) * g[G_ENV_FILTER] * env)   # a number below 1 opens it less
             elif fc < 0.4 * SR and g[G_FILTER] < 13000:
                 y = sosfilt(butter(2, fc, btype="low", fs=SR, output="sos"), y)
             out += y * (0.7071 if len(zs) > 1 else 1.0)

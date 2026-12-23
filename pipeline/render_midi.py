@@ -188,7 +188,8 @@ ROLES = {"lead": (0.0, 0.12), "bass": (-2.0, 0.04), "chords": (-6.0, 0.15), "dru
 SUNG_RELEASE = 0.12      # s: a sung line's notes end with the singer's
 SUNG_LEAD_IN = 0.02      # s: sampled wind instruments speak late; a sung line starts this much early to land on time
 HAND_DRUMS = {35: 64, 36: 64, 42: 60, 38: 62}     # a darbuka written on kick / hat keys -> low conga (dum), high bongo (tak)
-FINGER, KICK_BODY = 0.5, 0.45      # levels of the fingertip noise and of the kick's low thump
+FINGER, KICK_BODY = 0.6, 0.45      # levels of the fingertip thump and of the kick's low thump
+BASS_OPEN = 0.3                     # how far a bass note's filter opens at its start (1 = as bright as a pick)
 ORCHESTRA = 48                      # the orchestral kit: its tuned timpani must not be detuned from hit to hit
 _FONT = {}
 
@@ -234,15 +235,18 @@ def room():
 
 
 def finger(n_samples, vel, rng):
-    """The fingertip on the string: a 25 ms burst of noise between 500 Hz and 3.5 kHz."""
-    n = min(n_samples, int(0.025 * SR)); t = np.arange(n) / SR
-    x = sosfilt(butter(2, (500, 3500), btype="band", fs=SR, output="sos"), rng.standard_normal(n))
-    return x * (1 - np.exp(-t / 0.0006)) * np.exp(-t / 0.006) * np.linspace(1, 0, n) * (vel / 127.0) ** 2
+    """The pad of a finger leaving the string: a soft 40 ms thump of noise between 120 and 700 Hz. No click:
+    a pick gives the bright one, flesh gives a dull one."""
+    n = min(n_samples, int(0.04 * SR)); t = np.arange(n) / SR
+    x = sosfilt(butter(2, (120, 700), btype="band", fs=SR, output="sos"), rng.standard_normal(n))
+    return x * (1 - np.exp(-t / 0.003)) * np.exp(-t / 0.012) * np.linspace(1, 0, n) * (vel / 127.0) ** 2
 
 
 def plucked_bass(y, vel, rng):
-    """A bass note played with the fingers: fingertip noise and a firmer first 60 ms over the sampled note."""
-    y = y * (1 + 0.7 * np.exp(-np.arange(len(y)) / SR / 0.03))
+    """A bass note played with the fingers: a rounded start (the string rolls off the fingertip), a soft thump
+    under it and a slightly firmer first 60 ms."""
+    t = np.arange(len(y)) / SR
+    y = y * (1 - np.exp(-t / 0.004)) * (1 + 0.35 * np.exp(-t / 0.03))
     f = finger(len(y), vel, rng); y[:len(f)] += FINGER * f
     return y
 
@@ -280,7 +284,7 @@ def sampled(pm, font, scale, loop, transpose, length, rng, reverb=True):
             for n in inst.notes:
                 if n.start * scale < loop:
                     bass = role == "bass" and 32 <= prog <= 37
-                    y = font.voice(0, prog, n.pitch + transpose, n.velocity, int(max(0.05, (n.end - n.start) * scale) * SR), filter_env=bass)
+                    y = font.voice(0, prog, n.pitch + transpose, n.velocity, int(max(0.05, (n.end - n.start) * scale) * SR), filter_env=BASS_OPEN if bass else False)
                     add(n.start * scale, plucked_bass(y, n.velocity, rng) if bass else y)
         gain_db, wet = ROLES[role]
         if reverb: bus = bus + wet * fftconvolve(bus, ir)[:length]
