@@ -184,10 +184,12 @@ def pick_voice(inst):
 
 # ---------- sampled instruments ----------
 # role -> (level against the melody in dB, share of room reverb)
-ROLES = {"lead": (0.0, 0.12), "bass": (-2.0, 0.04), "chords": (-6.0, 0.15), "drums": (-5.0, 0.10)}
+ROLES = {"lead": (0.0, 0.12), "bass": (-2.0, 0.04), "chords": (-6.0, 0.15), "drums": (-5.0, 0.14)}
 SUNG_RELEASE = 0.12      # s: a sung line's notes end with the singer's
 SUNG_LEAD_IN = 0.02      # s: sampled wind instruments speak late; a sung line starts this much early to land on time
 HAND_DRUMS = {35: 64, 36: 64, 42: 60, 38: 62}     # a darbuka written on kick / hat keys -> low conga (dum), high bongo (tak)
+FINGER, KICK_BODY = 0.5, 0.45      # levels of the fingertip noise and of the kick's low thump
+ORCHESTRA = 48                      # the orchestral kit: its tuned timpani must not be detuned from hit to hit
 _FONT = {}
 
 
@@ -231,6 +233,26 @@ def room():
     return ir / np.sqrt(np.sum(ir ** 2))
 
 
+def finger(n_samples, vel, rng):
+    """The fingertip on the string: a 25 ms burst of noise between 500 Hz and 3.5 kHz."""
+    n = min(n_samples, int(0.025 * SR)); t = np.arange(n) / SR
+    x = sosfilt(butter(2, (500, 3500), btype="band", fs=SR, output="sos"), rng.standard_normal(n))
+    return x * (1 - np.exp(-t / 0.0006)) * np.exp(-t / 0.006) * np.linspace(1, 0, n) * (vel / 127.0) ** 2
+
+
+def plucked_bass(y, vel, rng):
+    """A bass note played with the fingers: fingertip noise and a firmer first 60 ms over the sampled note."""
+    y = y * (1 + 0.7 * np.exp(-np.arange(len(y)) / SR / 0.03))
+    f = finger(len(y), vel, rng); y[:len(f)] += FINGER * f
+    return y
+
+
+def kick_body(vel):
+    """The low thump the short kick sample lacks: a sine falling from 120 to 52 Hz."""
+    t = np.arange(int(0.3 * SR)) / SR
+    return KICK_BODY * (vel / 127.0) ** 2 * np.sin(2 * np.pi * np.cumsum(52 + 68 * np.exp(-t / 0.025)) / SR) * np.exp(-t / 0.075) * np.minimum(1, t / 0.002)
+
+
 def sampled(pm, font, scale, loop, transpose, length, rng, reverb=True):
     """Mix of all tracks played from the SoundFont: one bus per track, balanced by role, with room reverb."""
     ir = room(); meter = pyln.Meter(SR); mix = np.zeros(length)
@@ -243,7 +265,12 @@ def sampled(pm, font, scale, loop, transpose, length, rng, reverb=True):
             for n in inst.notes:
                 if n.start * scale < loop:
                     key = HAND_DRUMS.get(n.pitch, n.pitch) if "darbuka" in inst.name.lower() else n.pitch
-                    add(n.start * scale, font.voice(128, int(inst.program), key, n.velocity, max(int(0.25 * SR), int((n.end - n.start) * scale * SR))))
+                    held_n = max(int(0.25 * SR), int((n.end - n.start) * scale * SR)); kit = int(inst.program)
+                    # no two hits of a drummer are the same: up to 1 dB and 0.2 semitones apart, on the same grid
+                    gain, tune = 10 ** (rng.uniform(-1, 1) / 20), rng.uniform(-0.2, 0.2)
+                    pitch = None if kit == ORCHESTRA else np.array([key + tune])
+                    add(n.start * scale, gain * font.voice(128, kit, key, n.velocity, held_n, pitch=pitch, filter_env=True))
+                    if key in (35, 36) and kit != ORCHESTRA: add(n.start * scale, gain * kick_body(n.velocity))
         elif inst.pitch_bends or any(c.number == 11 for c in inst.control_changes):
             for t0, pitch, level, vel in sung_curves(inst, scale, loop, transpose):
                 k = int(min(SUNG_LEAD_IN, t0) * SR)
@@ -252,7 +279,9 @@ def sampled(pm, font, scale, loop, transpose, length, rng, reverb=True):
         else:
             for n in inst.notes:
                 if n.start * scale < loop:
-                    add(n.start * scale, font.voice(0, prog, n.pitch + transpose, n.velocity, int(max(0.05, (n.end - n.start) * scale) * SR)))
+                    bass = role == "bass" and 32 <= prog <= 37
+                    y = font.voice(0, prog, n.pitch + transpose, n.velocity, int(max(0.05, (n.end - n.start) * scale) * SR), filter_env=bass)
+                    add(n.start * scale, plucked_bass(y, n.velocity, rng) if bass else y)
         gain_db, wet = ROLES[role]
         if reverb: bus = bus + wet * fftconvolve(bus, ir)[:length]
         loud = meter.integrated_loudness(bus) if np.any(bus) else float("-inf")

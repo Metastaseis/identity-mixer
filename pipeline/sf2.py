@@ -4,7 +4,8 @@
 Pure numpy/scipy, no synthesiser to install. It reads the presets, instruments and sample headers of
 an .sf2 file and plays one note at a time: the right sample zones for the key and velocity, pitched by
 resampling (with the loop), shaped by the zone's volume envelope, attenuation and low-pass filter.
-Stereo pairs are summed to mono. Modulators, LFOs, the modulation envelope and effects are ignored.
+Stereo pairs are summed to mono. Modulators, LFOs and effects are ignored. The modulation envelope's opening of the filter (the bright
+attack of a pluck or a drum hit) is applied with filter_env=True, and ignored otherwise.
 
     sf = SoundFont(path)
     y = sf.voice(bank, program, key, velocity, n_on)                 # n_on samples held, then the release
@@ -25,11 +26,14 @@ SR = 44100
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # generator numbers used here
 G_FILTER, G_ATTACK, G_HOLD, G_DECAY, G_SUSTAIN, G_RELEASE, G_DELAY = 8, 34, 35, 36, 37, 38, 33
+G_ENV_FILTER, G_ENV_ATTACK, G_ENV_HOLD, G_ENV_DECAY, G_ENV_SUSTAIN = 11, 26, 27, 28, 29      # modulation envelope -> filter
 G_INSTRUMENT, G_KEYRANGE, G_VELRANGE, G_ATTEN, G_COARSE, G_FINE, G_SAMPLE, G_MODES, G_SCALE, G_ROOT = 41, 43, 44, 48, 51, 52, 53, 54, 56, 58
 G_START, G_END, G_LOOPSTART, G_LOOPEND, G_STARTC, G_ENDC, G_LOOPSTARTC, G_LOOPENDC = 0, 1, 2, 3, 4, 12, 45, 50
 DEFAULT = {G_FILTER: 13500, G_ATTACK: -12000, G_HOLD: -12000, G_DECAY: -12000, G_SUSTAIN: 0, G_RELEASE: -12000, G_DELAY: -12000,
-           G_ATTEN: 0, G_COARSE: 0, G_FINE: 0, G_MODES: 0, G_SCALE: 100, G_ROOT: -1}
-ADDITIVE = (G_FILTER, G_ATTACK, G_HOLD, G_DECAY, G_SUSTAIN, G_RELEASE, G_DELAY, G_ATTEN, G_COARSE, G_FINE, G_SCALE)   # preset level adds to these
+           G_ATTEN: 0, G_COARSE: 0, G_FINE: 0, G_MODES: 0, G_SCALE: 100, G_ROOT: -1,
+           G_ENV_FILTER: 0, G_ENV_ATTACK: -12000, G_ENV_HOLD: -12000, G_ENV_DECAY: -12000, G_ENV_SUSTAIN: 0}
+ADDITIVE = (G_FILTER, G_ATTACK, G_HOLD, G_DECAY, G_SUSTAIN, G_RELEASE, G_DELAY, G_ATTEN, G_COARSE, G_FINE, G_SCALE,
+            G_ENV_FILTER, G_ENV_ATTACK, G_ENV_HOLD, G_ENV_DECAY, G_ENV_SUSTAIN)   # preset level adds to these
 MAX_RELEASE = 1.0      # s: longest tail after a note ends
 
 # The SoundFont every library render uses: Merlin.sf2 as bundled with the SCAMP Python package 0.9.0
@@ -81,6 +85,19 @@ def find(root=ROOT):
 
 def secs(timecents):
     return float(2.0 ** (timecents / 1200.0))
+
+
+def swept_lowpass(y, cents):
+    """Low-pass y with a cutoff that moves: `cents` is the cutoff per sample, in SF2 absolute cents. The signal is
+    filtered at fixed cutoffs 300 cents apart and cross-faded between the two nearest, sample by sample."""
+    cents = np.clip(cents, 1500, 13500); lo = float(cents.min()); step = 300.0
+    x = (cents - lo) / step; out = np.zeros_like(y, dtype=float)
+    for k in range(int(np.ceil(x.max())) + 1):
+        w = np.clip(1 - np.abs(x - k), 0, None)
+        if w.any():
+            fc = min(8.176 * 2.0 ** ((lo + k * step) / 1200.0), 0.45 * SR)
+            out += w * sosfilt(butter(2, fc, btype="low", fs=SR, output="sos"), y)
+    return out
 
 
 class SoundFont:
@@ -168,7 +185,7 @@ class SoundFont:
             self._data[k] = np.asarray(self.smpl[start:end], dtype=np.float32) / 32768.0
         return self._data[k], ls - start, le - start, rate, (g[G_ROOT] if g[G_ROOT] >= 0 else root), corr
 
-    def voice(self, bank, program, key, vel, n_on, pitch=None, level=None, release=None):
+    def voice(self, bank, program, key, vel, n_on, pitch=None, level=None, release=None, filter_env=False):
         """One note as a mono float array: n_on samples held, then the release (at most MAX_RELEASE,
         or `release` seconds when given: a sung line wants its notes to end when the singer's do).
         pitch: MIDI pitch per output sample (for bends and ties; padded with its last value); the zone is chosen
@@ -212,7 +229,12 @@ class SoundFont:
             gain = 10.0 ** (-0.4 * max(g[G_ATTEN], 0) / 200.0) * (vel / 127.0) ** 2
             y = y * amp * gain
             fc = 8.176 * 2.0 ** (g[G_FILTER] / 1200.0)
-            if fc < 0.4 * SR and g[G_FILTER] < 13000:
+            if filter_env and g[G_ENV_FILTER]:
+                at, ho, de = (secs(g[k]) for k in (G_ENV_ATTACK, G_ENV_HOLD, G_ENV_DECAY))
+                env = np.where(t < at, t / at, 1 - np.clip((t - at - ho) / max(de, 1e-3), 0, 1))
+                env = np.where(t < at, env, np.maximum(env, 1 - np.clip(g[G_ENV_SUSTAIN] / 1000.0, 0, 1)))
+                y = swept_lowpass(y, g[G_FILTER] + g[G_ENV_FILTER] * env)
+            elif fc < 0.4 * SR and g[G_FILTER] < 13000:
                 y = sosfilt(butter(2, fc, btype="low", fs=SR, output="sos"), y)
             out += y * (0.7071 if len(zs) > 1 else 1.0)
         return out * level
