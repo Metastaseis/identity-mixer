@@ -19,6 +19,11 @@ Re-voicing (bass and harmony): every note keeps its start, end and velocity.
   * a bass note on a bar line or a chord change takes the nearest root, at any distance
   * a note already in the chord stays where it is
   * otherwise it moves to the nearest chord tone (at most 4 semitones; ties go down)
+Major songs (MAJOR, piano only): D minor and F major share their notes, so a song in major keeps
+its colour and its tune over the same progression. The harmony track moves to the nearest note of
+MAJOR_CHORDS instead, softer and below C4, and the song's melody is added on top, unchanged but
+for a C inside a V window, which moves to the nearest note of A7 (it would rub against the C#).
+
 A re-voiced part that contains C# is first rotated by whole bars so the most C# onsets
 fall in V windows; the rotation is pinned per clip in ROTATION so re-runs never change
 it silently. Where two notes land on one pitch and overlap, the earlier one ends where
@@ -43,6 +48,14 @@ CHORDS = {"i": (2, frozenset({2, 5, 9})),       # Dm: D F A
           "iv": (7, frozenset({7, 10, 2})),     # Gm: G Bb D
           "V": (9, frozenset({9, 1, 4}))}       # A:  A C# E
 CSHARP = 1
+
+# Songs in major: over each shared chord the piano plays its F major counterpart, under the song's tune.
+MAJOR = {"lifestyle-03", "lifestyle-04"}        # שבת בבוקר, ליצן קטן שלי
+MAJOR_CHORDS = {"i": frozenset({5, 9, 0}),      # F: F A C
+                "iv": frozenset({10, 2, 5}),    # Bb: Bb D F
+                "V": frozenset({4, 7})}         # E G: the notes C7 and A7 share
+MAJOR_TOP = 57                                  # A3: the chords stay at or below it, under the tune
+MAJOR_CHORD_VELOCITY, MAJOR_TUNE_VELOCITY = 0.75, 100
 
 # asset id -> (instrument id, GM program, bank, source role); asset order
 INSTRUMENTS = {
@@ -153,6 +166,29 @@ def revoice(inst, role):
     return moved, kept
 
 
+def major_part(chords, melody):
+    """The part of a MAJOR song, in place in `chords`: its harmony on MAJOR_CHORDS, its melody on top.
+    Returns (chord notes moved, melody notes moved)."""
+    moved = tune = 0
+    for n in chords.notes:
+        q = nearest(n.pitch, MAJOR_CHORDS[chord_at(n.start)])
+        moved += q != n.pitch
+        while q > MAJOR_TOP:
+            q -= 12
+        n.pitch, n.velocity = q, int(n.velocity * MAJOR_CHORD_VELOCITY)
+    for n in copy.deepcopy(melody).notes:
+        if chord_at(n.start) == "V" and n.pitch % 12 == 0:
+            n.pitch = nearest(n.pitch, {4, 7, 9})
+            tune += 1
+        n.velocity = MAJOR_TUNE_VELOCITY
+        chords.notes.append(n)
+    first = {}                                   # two notes on one pitch at one onset: keep the louder
+    for n in sorted(chords.notes, key=lambda n: (n.start, -n.velocity)):
+        first.setdefault((round(n.start, 3), n.pitch), n)
+    chords.notes = list(first.values())
+    return moved, tune
+
+
 def untangle(inst):
     """MIDI cannot hold two overlapping notes of one pitch (re-voicing can land two notes on one
     pitch): end the earlier one where the later one starts. Returns how many notes were shortened."""
@@ -215,6 +251,11 @@ def build(asset, clip):
             raise PartError(f"track {src.name!r} plays kit {src.program}, but KITS has {program}")
     elif role == "melody":
         row["melody_cs_outside_v"] = sum(1 for n in part.notes if n.pitch % 12 == CSHARP and chord_at(n.start) != "V")
+    elif cid in MAJOR:
+        if instrument != "piano":
+            raise PartError(f"MAJOR is for the piano column, not {instrument}")
+        moved, tune = major_part(part, source_track(pm, "melody"))
+        row.update(moved=f"{moved}/{row['notes']}", major=tune)
     else:
         has_cs = any(n.pitch % 12 == CSHARP for n in part.notes)
         best = best_rotation(part) if has_cs else 0
@@ -282,6 +323,8 @@ def main():
         for r in rows:
             if r["octaves"]:
                 print(f"  moved {r['clip']} {r['octaves']:+d} octave(s) to fit the {r['instrument']} range")
+            if "major" in r:
+                print(f"  {r['clip']}: major song, F major chords under its melody; {r['major']} melody note(s) moved off C in V windows")
             if r["shortened"]:
                 print(f"  {r['clip']}: shortened {r['shortened']} note(s) that overlapped a later note of the same pitch")
             if r.get("melody_cs_outside_v"):
