@@ -72,7 +72,7 @@
       "id": "lifestyle",
       "name": "אורח חיים",
       "instrument": {"id": "piano", "name": "פסנתר"},
-      "color": "#f0f0f0",
+      "color": "#f284b0",
       "description": "שבת, חגים, כשרות, מנהגים — במידה שהם שלך.",
       "clips": [
         { "id": "lifestyle-02", "title": "אשת חיל", "note": "פסנתר, 8 תיבות ב-100 BPM, רה מינור", "file": "clips/lifestyle-02.wav", "source": "midi/lifestyle-eshet-chayil-perc.mid", "part": "midi/parts/lifestyle-eshet-chayil-perc--piano.mid", "credit": "עיבוד MIDI" },

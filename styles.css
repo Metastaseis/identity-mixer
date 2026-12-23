@@ -1,6 +1,6 @@
 :root{
   --bg:#1b2a4a; --bg2:#22355c; --ink:#f3efe6; --ink-dim:#b9c0d0; --line:#3a4d76;
-  --c1:#f2c14e; --c2:#4fb3e8; --c3:#8fd18a; --c4:#e8865f; --c5:#c79ae6; --c6:#f0f0f0;
+  --c1:#f2c14e; --c2:#4fb3e8; --c3:#8fd18a; --c4:#e8865f; --c5:#c79ae6; --c6:#f284b0;
   --play:#f2c14e; --play-ink:#1b2a4a;
 }
 :root:not([data-theme="light"]){ color-scheme: dark; }
@@ -18,19 +18,18 @@ main{flex:1;display:flex;flex-direction:column;padding:6px 10px 0}
 .board{--beat:1;--amt:.55;--env:calc((1 - var(--beat)) * (1 - var(--beat)))}
 .board[data-downbeat]{--amt:1}
 .ch{display:flex;flex-direction:column;align-items:stretch;min-height:0}
-.fader{flex:1;position:relative;border-radius:14px;background:var(--bg2);border:1px solid var(--line);overflow:hidden;touch-action:none;min-height:220px;container-type:size}
+.fader{flex:1;position:relative;border-radius:14px;background:color-mix(in srgb,var(--c) 14%,var(--bg2));border:1px solid color-mix(in srgb,var(--c) 55%,var(--line));overflow:hidden;touch-action:none;min-height:220px;container-type:size}
 /* The gradient spans the whole fader height (100cqh) and the fill reveals it from the bottom, so the colour deepens as the fader rises. */
-.fill{position:absolute;inset-inline:0;bottom:0;height:60%;background:var(--c);background:linear-gradient(to top,color-mix(in srgb,var(--c) 35%,var(--bg2)),var(--c)) bottom/100% 100cqh no-repeat;opacity:.92;transition:height .05s linear}
+.fill{position:absolute;inset-inline:0;bottom:0;height:60%;background:var(--c);background:linear-gradient(to top,color-mix(in srgb,var(--c) 60%,var(--bg2)),var(--c)) bottom/100% 100cqh no-repeat;opacity:.92;transition:height .05s linear}
 .ch:not(.silent,.muted) .fill{filter:brightness(calc(1 + .3 * var(--amt) * var(--env)))}
 .ch:not(.silent,.muted) .fader::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 2px var(--c),inset 0 0 22px var(--c);opacity:calc(.7 * var(--amt) * var(--env))}
-/* Silent column: tinted with its colour, its instrument large with an up arrow. Gone above 0. */
-.ch.silent .fader{background:color-mix(in srgb,var(--c) 14%,var(--bg2));border-color:color-mix(in srgb,var(--c) 55%,var(--line))}
+/* Every fader is tinted with its asset's colour. Silent column: its instrument large with an up arrow. Gone above 0. */
 .rest{display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding-inline:2px;color:var(--c);opacity:.9;pointer-events:none;text-align:center}
 .ch.silent .rest{display:flex}
 .rest span{font-size:clamp(.8rem,4vw,1.35rem);font-weight:800;line-height:1.1;overflow-wrap:anywhere}
 .rest svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
-/* Muted column: the fill keeps its height and loses its colour. */
-.ch.muted .fill{filter:grayscale(1);opacity:.35}
+/* Muted column: the fill keeps its height and its colour, faded. */
+.ch.muted .fill{opacity:.35}
 .ch.muted .rest{opacity:.4}
 .mute{margin-top:6px;height:44px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:12px;border:1px solid var(--line);background:var(--bg2);color:var(--ink-dim);cursor:pointer}
 .mute svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
