@@ -141,12 +141,13 @@ async function startAll() {
   chans = built;
   playing = true; status.textContent = "";
   updateHint();
+  startBeat();
   if (DEBUG) debugStart();
 }
 function stopAll(silent) {
   chans.forEach(c => { try { c.src.stop(); } catch (e) {} });
   chans = [];
-  if (!silent) { playing = false; updateHint(); if (DEBUG) debugStop(); }
+  if (!silent) { playing = false; updateHint(); stopBeat(); if (DEBUG) debugStop(); }
 }
 async function swapClip(i) {   // replace one channel in place, aligned to the shared bar grid
   preloadChannel(i);
@@ -174,6 +175,40 @@ function updateHint() {
   const silent = playing && state.every(s => Math.round(s.level * 100) === 0);   // every fader shows 0
   if (silent) status.textContent = HINT;
   else if (status.textContent === HINT) status.textContent = "";
+}
+
+// ---------- beat pulse ----------
+// One requestAnimationFrame loop while playing: the beat phase (0 at each beat, rising to 1)
+// goes into --beat on the board, and data-downbeat marks beat 1 of the bar. styles.css turns
+// that into the pulse. It reads the audio clock only; nothing here touches the graph.
+// No per-frame allocation: the phase is quantised to BEAT_STEPS and written from a table of
+// prebuilt strings, and only when it changes.
+const BEAT_STEPS = 100;
+const BEAT_PHASE = Array.from({ length: BEAT_STEPS + 1 }, (_, k) => String(k / BEAT_STEPS));
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let beatRaf = 0, beatLen = 0, beatStep = -1, beatDown = false;
+function beatFrame() {
+  beatRaf = requestAnimationFrame(beatFrame);
+  // currentTime runs ahead of what is heard by the output latency (large on Bluetooth)
+  const el = ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0) - startTime;
+  let step = BEAT_STEPS, down = false;   // before the shared start: phase 1, no pulse
+  if (el >= 0) {
+    const beats = el / beatLen, n = Math.floor(beats);
+    step = Math.floor((beats - n) * BEAT_STEPS);
+    down = n % MANIFEST.beats_per_bar === 0;
+  }
+  if (step !== beatStep) { beatStep = step; board.style.setProperty("--beat", BEAT_PHASE[step]); }
+  if (down !== beatDown) { beatDown = down; board.toggleAttribute("data-downbeat", down); }
+}
+function startBeat() {
+  stopBeat();
+  if (reducedMotion.matches) return;     // no pulse at all
+  beatLen = 60 / MANIFEST.tempo;
+  beatFrame();
+}
+function stopBeat() {
+  cancelAnimationFrame(beatRaf); beatRaf = 0; beatStep = -1; beatDown = false;
+  board.style.removeProperty("--beat"); board.removeAttribute("data-downbeat");
 }
 
 // ---------- sync self-test (?debug=1) ----------
@@ -227,8 +262,10 @@ function buildBoard() {
   ASSETS.forEach((a, i) => {
     const ch = document.createElement("div"); ch.className = "ch"; ch.style.setProperty("--c", a.color);
     const pct = Math.round(state[i].level * 100);
+    ch.classList.toggle("silent", pct === 0);
     ch.innerHTML = `<div class="fader" role="slider" tabindex="0" aria-label="${a.name} · ${a.instrument.name}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
-        <div class="fill" style="height:${state[i].level * 100}%"></div><div class="val">${pct}</div></div>
+        <div class="fill" style="height:${state[i].level * 100}%"></div><div class="val">${pct}</div>
+        <div class="rest" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 19V5M5 12l7-7 7 7"/></svg><span>${a.instrument.name}</span></div></div>
       <button class="name" data-i="${i}">${a.name}</button>
       <div class="inst">${a.instrument.name}</div>
       <div class="pick"><span class="clip"></span><select class="song" name="song-${a.id}" data-i="${i}" aria-label="שיר · ${a.name}"></select></div>
@@ -236,7 +273,7 @@ function buildBoard() {
     board.appendChild(ch);
     renderSongs(i);
     const fader = ch.querySelector(".fader"), fill = ch.querySelector(".fill"), val = ch.querySelector(".val");
-    const render = () => { const p = Math.round(state[i].level * 100); fill.style.height = (state[i].level * 100) + "%"; val.textContent = p; fader.setAttribute("aria-valuenow", p); };
+    const render = () => { const p = Math.round(state[i].level * 100); fill.style.height = (state[i].level * 100) + "%"; val.textContent = p; fader.setAttribute("aria-valuenow", p); ch.classList.toggle("silent", p === 0); };
     const fromPointer = e => { const r = fader.getBoundingClientRect(); const v = 1 - (e.clientY - r.top) / r.height; setLevel(i, Math.max(0, Math.min(1, v))); render(); };
     let dragging = false;
     fader.addEventListener("pointerdown", e => { dragging = true; fader.setPointerCapture(e.pointerId); fromPointer(e); });
